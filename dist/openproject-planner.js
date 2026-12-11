@@ -1,0 +1,201 @@
+
+(() => {
+  "use strict";
+  const tag = "openproject-planner-card", namespace = "openproject_planner";
+  if (customElements.get(tag)) return;
+  const labels = { bau: "Day-to-day", ede: "Build project", intake: "Untriaged" };
+  const states = ["New", "In progress", "Closed"];
+  const iso = x => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : "";
+  const date = x => iso(x) ? x.split("-").reverse().join("/") : "Not set";
+  const stamp = new Intl.DateTimeFormat("en-AU", { dateStyle: "short", timeStyle: "short", timeZone: "Australia/Sydney" });
+  const dateKey = new Intl.DateTimeFormat("en-CA", { year:"numeric", month:"2-digit", day:"2-digit", timeZone: "Australia/Sydney"});
+  const today = () => { const v = Object.fromEntries(dateKey.formatToParts(new Date()).map(p => [p.type,p.value])); return [v.year,v.month,v.day].join("-"); };
+  const text = (t, value, className) => { const el=document.createElement(t); if(value != null) el.textContent=String(value); if(className) el.className=className; return el; };
+  const button = (label, click, className) => { const el=text("button",label,className); el.type="button"; el.onclick=click; return el; };
+  const option = (value,name) => { const el=text("option",name??value); el.value=value; return el; };
+  const isRow = t => t && Object.hasOwn(labels,t.project) && Number.isInteger(t.id) && t.id>0 && typeof t.subject==="string";
+  const key = t => t.project+":"+t.id;
+  const nonce = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
+  const css = "ha-card{padding:16px}h2,h3,p{margin:0 0 12px}.hint,small{color:var(--secondary-text-color)}.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.list,.lane{display:grid;gap:8px}.lanes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px}.tile,button,textarea,select{color:var(--primary-text-color);font:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:10px}.tile,button,select{min-height:44px;padding:8px 12px}.tile{text-align:left;display:flex;flex-direction:column;gap:4px}.tile strong{overflow-wrap:anywhere}.primary{background:var(--primary-color);color:var(--text-primary-color);font-weight:600}button:disabled{opacity:.55}button:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}dialog{box-sizing:border-box;background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);padding:0;border-radius:12px;width:min(100%,640px);max-height:92dvh;overflow:auto}dialog::backdrop{background:#0009}form{padding:18px}.fields{display:grid;gap:10px}.footer{display:flex;gap:8px;position:sticky;bottom:0;background:var(--card-background-color);padding:12px 0;flex-wrap:wrap}textarea{box-sizing:border-box;padding:10px;width:100%;min-height:80px;resize:vertical}label{font-weight:600}.notes li{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere}.body{white-space:pre-wrap;overflow-wrap:anywhere}.message{min-height:1.4em}@media(max-width:600px){dialog{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border-radius:0;margin:0}form{min-height:100%;box-sizing:border-box}.footer{padding-bottom:calc(12px + env(safe-area-inset-bottom))}}";
+  class Planner extends HTMLElement {
+    constructor(){ super(); this.attachShadow({mode:"open"}); this._token=0; this._rows=[]; this._msg="Connecting to OpenProject…"; }
+    static getStubConfig(){return {mode:"todo"};}
+    getCardSize(){return 5;}
+    setConfig(config){
+      const mode=config?.mode||"todo";
+      if(!["todo","kanban","timeline"].includes(mode)) throw Error("Choose todo, kanban or timeline");
+      this._mode=mode; this._labels={...labels}; for(const k of Object.keys(labels)){const v=config?.project_labels?.[k]; if(typeof v==="string"&&v.trim()&&v.length<=60)this._labels[k]=v.trim();} this._render();
+    }
+    connectedCallback(){this._render();this._start();}
+    disconnectedCallback(){this._stop();this._clear();}
+    set hass(hass){
+      const user=hass?.user?.id, connection=hass?.connection;
+      if(this._user!==user||this._connection!==connection){this._stop();this._clear();this._user=user;this._connection=connection;}
+      this._hass=hass; if(this.isConnected) this._start();
+    }
+    _start(){
+      if(this._timer||!this._user||!this._hass?.callWS)return;
+      this._timer=setInterval(()=>{if(!document.hidden&&!this._dialog)this._load();},15000);
+      this._load();
+    }
+    _stop(){if(this._timer){clearInterval(this._timer);this._timer=null;}}
+    _clear(){
+      this._token++;this._request=null;this._rows=[];this._seen=null;this._msg="Connecting to OpenProject…";
+      this._dialog?.remove();this._dialog=null;this._render();
+    }
+    async _ws(action, detail={}){
+      const hass=this._hass;
+      if(!hass?.callWS||!this._user)throw Error("OpenProject is unavailable");
+      let timeout;
+      try{return await Promise.race([hass.callWS({type:namespace+"/"+action,...detail}),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error("No confirmation")),12000);})]);}
+      finally{clearTimeout(timeout);}
+    }
+    async _load(){
+      if(this._request||!this.isConnected)return;
+      const token=this._token, req={};this._request=req;
+      try{
+        const r=await this._ws("tasks");
+        if(token!==this._token||!this.isConnected)return;
+        if(r?.state!=="ok"||!Array.isArray(r.tasks))throw Error("Unavailable");
+        this._rows=r.tasks.filter(isRow);this._seen=new Date();this._msg="";
+      } catch {
+        if(token!==this._token||!this.isConnected)return;
+        this._rows=[];this._seen=null;this._msg="OpenProject is unavailable for this sign-in. Try Refresh, or ask the administrator to check the connection.";
+      } finally{if(this._request===req)this._request=null;}
+      if(token===this._token&&this.isConnected)this._render();
+    }
+    _tile(row){
+      const el=button("",()=>this._details(row,el),"tile");el.dataset.task=key(row);
+      el.append(text("strong",row.subject),text("small",[this._labels[row.project],row.priority,row.status].filter(Boolean).join(" · ")),text("small",this._mode==="timeline"&&iso(row.start_date)?"Start "+date(row.start_date)+" · Due "+date(row.due_date):"Due "+date(row.due_date)));
+      return el;
+    }
+    _render(){
+      const card=text("ha-card"), title=text("h2",{todo:"To-Do",kanban:"Kanban",timeline:"Timeline"}[this._mode]||"OpenProject"), bar=text("div",null,"toolbar");
+      const updated=text("small",this._seen?"Last sync: "+stamp.format(this._seen)+" Sydney":"Last sync: not verified");
+      bar.append(updated,button("Refresh",()=>this._load()));
+      if(this._mode==="todo"&&this._seen)bar.append(button("New",()=>this._capture(),"primary"));
+      card.append(title,bar);
+      const msg=text("p",this._msg,"hint");msg.setAttribute("role","status");if(this._msg)card.append(msg);
+      if(this._seen){
+        if(this._mode==="kanban"){
+          const lanes=text("div",null,"lanes");
+          for(const name of [...states,"Other"]){
+            const lane=text("section",null,"lane"), rows=this._rows.filter(t=>name==="Other"?!states.includes(t.status):t.status===name);
+            if(name==="Other"&&!rows.length)continue;
+            lane.append(text("h3",name==="New"?"To Do":name),...rows.map(t=>this._tile(t)));
+            if(!rows.length)lane.append(text("small","No tasks"));lanes.append(lane);
+          }
+          card.append(lanes);
+        }else{
+          const list=text("div",null,"list");
+          const sorted=this._rows.filter(t=>this._mode!=="todo"||t.status!=="Closed").sort((a,b)=>{
+            if(this._mode==="todo"){const t=today(), delta=Number(b.due_date===t)-Number(a.due_date===t); if(delta)return delta;}
+            return (iso(a.due_date)||"9999").localeCompare(iso(b.due_date)||"9999")||a.id-b.id;});
+          let last="";
+          for(const row of sorted){if(this._mode==="todo"){const head=row.due_date===today()?"Today":"Other open tasks"; if(head!==last){list.append(text("h3",head));last=head;}}
+            list.append(this._tile(row));}
+          if(!sorted.length)list.append(text("p",this._mode==="todo"?"No open tasks":"No tasks"));
+          card.append(list);
+        }
+      }
+      const current=this.shadowRoot.querySelector("ha-card");
+      if(this._dialog&&current){current.replaceWith(card);}
+      else this.shadowRoot.replaceChildren(text("style",css),card);
+    }
+    _modal(title, restore){
+      if(this._dialog)return null;
+      const d=text("dialog"),f=text("form"),h=text("h2",title),msg=text("p","","message");
+      h.id="op-planner-modal";d.setAttribute("aria-labelledby",h.id);msg.setAttribute("role","status");
+      f.onsubmit=e=>e.preventDefault();
+      d.append(f);f.append(h);this._dialog=d;this.shadowRoot.append(d);
+      d.addEventListener("close",()=>{
+        if(this._dialog!==d)return; this._dialog=null;d.remove();restore?.();
+      },{once:true});
+      return {d,f,msg};
+    }
+    async _details(row, opener){
+      const m=this._modal(row.subject,()=>{ if(opener.isConnected)opener.focus(); else Array.from(this.shadowRoot.querySelectorAll(".tile")).find(x=>x.dataset.task===key(row))?.focus();});
+      if(!m)return;
+      const {d,f,msg}=m, token=this._token;
+      const live=()=>token===this._token&&this._dialog===d&&this.isConnected;
+      const body=text("div",null,"fields"),meta=text("p","","hint"),desc=text("p","","body"), select=text("select"), note=text("textarea"), list=text("ol",null,"notes"), footer=text("div",null,"footer");
+      select.id="op-planner-status";note.id="op-planner-note";note.maxLength=180;note.rows=3;
+      for(const status of states)select.append(option(status));
+      const lab=(id,title)=>{const el=text("label",title);el.htmlFor=id;return el;};
+      let task, pending=false, uncertain=false;
+      const refreshButtons=()=>{
+        const editable=task?.editable===true&&row.project!=="intake"&&!uncertain;
+        select.disabled=note.disabled=!editable||pending; save.disabled=!editable||pending||!!note.value.trim()||select.value===task?.status;
+        post.disabled=!editable||pending||!note.value.trim();
+      };
+      const show = detail =>{
+        task=detail;meta.textContent=[this._labels[task.project],"Due "+date(task.due_date),"Priority: "+(task.priority||"Not set")].join(" · ");
+        desc.textContent=typeof task.description==="string"?task.description:"";desc.hidden=!desc.textContent;
+        if(!Array.from(select.options).some(o=>o.value===task.status)){const extra=option(task.status,task.status);extra.disabled=true;select.append(extra);}
+        list.replaceChildren();
+        for(const j of (Array.isArray(task.journal)?task.journal:[])){
+          const t=Date.parse(j.saved_at);
+          if(!Number.isFinite(t)||typeof j.note!=="string"||!j.note)continue;
+          const li=text("li");li.append(text("small",stamp.format(new Date(t))+" Sydney"),text("div",j.note));list.append(li);
+        }
+        if(!list.children.length)list.append(text("li","No work notes"));
+        if(!task.editable||row.project==="intake")msg.textContent="Read-only here. Move untriaged tasks in OpenProject to start editing them.";
+      };
+      const read=async()=>{
+        const r=await this._ws("task",{project:row.project,task:row.id});
+        if(r?.state!=="ok"||!isRow(r.task)||key(r.task)!==key(row)||!Number.isInteger(r.task.lock))throw Error("Task unavailable");
+        return r.task;
+      };
+      const submit=async op=>{
+        if((op==="move"?save:post).disabled||!task)return;
+        const draft=select.value, baseline=task.status, lock=task.lock, id=nonce();
+        const change={nonce:id,op,project:row.project,task:row.id,lock,[op==="move"?"status":"note"]:op==="move"?draft:note.value.trim()};
+        pending=true;msg.textContent="Waiting for OpenProject to confirm…";refreshButtons();
+        try{
+          const result=await this._ws("command",{command:JSON.stringify(change)});
+          if(!live())return;
+          if(result?.state!=="saved"||result.nonce!==id||result.task!==row.id||result.project!==row.project){
+            uncertain=true;msg.textContent=result?.state==="conflict"?"The task changed in OpenProject. Close and reopen to review it before trying again.":"No save confirmed. Check the task in OpenProject before trying again.";return;
+          }
+          if(op==="move"){d.close();this._load();return;}
+          note.value="";msg.textContent="Work note posted.";
+          try{const fresh=await read();if(!live())return;show(fresh);select.value=draft===baseline?task.status:draft;}
+          catch{if(live()){uncertain=true;msg.textContent="Work note posted. Reopen the task to see its latest details before saving anything else.";}}
+        }catch{if(live()){uncertain=true;msg.textContent="No save confirmed. Check the task in OpenProject before trying again.";}}
+        finally{if(live()){pending=false;refreshButtons();}}
+      };
+      const post=button("Post note",()=>submit("note")), save=button("Save",()=>submit("move"),"primary"), cancel=button("Cancel",()=>{d.close();if(pending||uncertain)this._load();});
+      footer.append(save,cancel);
+      body.append(meta,desc,lab(select.id,"Status"),select,lab(note.id,"New work note"),note,post,text("small","Post your note before saving a status change."),msg,text("h3","Activity"),list,footer);
+      f.append(body);note.oninput=select.onchange=refreshButtons;
+      msg.textContent="Loading task…";refreshButtons();d.showModal();cancel.focus();
+      try{const detail=await read();if(!live())return;msg.textContent="";show(detail);select.value=task.status;refreshButtons();}
+      catch{if(live())msg.textContent="Couldn’t load this task. Close and try again.";}
+    }
+    _capture(){
+      const m=this._modal("New task");if(!m)return;
+      const {d,f,msg}=m, token=this._token, live=()=>token===this._token&&this._dialog===d&&this.isConnected;
+      const n=text("textarea"),l=text("label","Description"),footer=text("div",null,"footer");
+      n.id="op-planner-intake";n.maxLength=160;l.htmlFor=n.id;
+      let pending=false, uncertain=false;
+      const refresh=()=>{ save.disabled=pending||uncertain||!n.value.trim(); n.disabled=pending; };
+      const save=button("Save",async()=>{
+        if(save.disabled)return; const id=nonce();
+        pending=true;msg.textContent="Waiting for OpenProject to confirm…";refresh();
+        try{
+          const r=await this._ws("command",{command:JSON.stringify({nonce:id,op:"create",description:n.value.trim()})});
+          if(!live())return;
+          if(r?.state==="saved"&&r.nonce===id&&Number.isInteger(r.task)&&r.project==="intake"){d.close();this._load();return;}
+          uncertain=true;msg.textContent="No save confirmed. Check Today or OpenProject before adding it again.";
+        }catch{if(live()){uncertain=true;msg.textContent="No save confirmed. Check Today or OpenProject before adding it again.";}}
+        finally{if(live()){pending=false;refresh();}}
+      },"primary");
+      footer.append(save,button("Cancel",()=>{d.close();if(pending||uncertain)this._load();}));
+      f.append(text("p","Adds a task to Untriaged, due today.", "hint"),l,n,msg,footer);
+      n.oninput=refresh;refresh();d.showModal();n.focus();
+    }
+  }
+  customElements.define(tag, Planner);
+  window.customCards ??= [];
+  window.customCards.push({type:tag,name:"OpenProject Planner",description:"Authorized OpenProject task views and quick capture."});
+})();
