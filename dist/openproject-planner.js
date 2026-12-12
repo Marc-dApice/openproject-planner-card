@@ -125,21 +125,25 @@
       let task, pending=false, uncertain=false;
       const refreshButtons=()=>{
         const editable=task?.editable===true&&row.project!=="intake"&&!uncertain;
-        select.disabled=note.disabled=!editable||pending; save.disabled=!editable||pending||!!note.value.trim()||select.value===task?.status;
-        post.disabled=!editable||pending||!note.value.trim();
+        const canNote=!uncertain&&(row.project==="intake"?task?.note_editable===true:task?.note_editable!==false&&editable);
+        select.disabled=!editable||pending; note.disabled=!canNote||pending; save.disabled=!editable||pending||!!note.value.trim()||select.value===task?.status;
+        post.disabled=!canNote||pending||!note.value.trim();
       };
       const show = detail =>{
         task=detail;meta.textContent=[this._labels[task.project],"Due "+date(task.due_date),"Priority: "+(task.priority||"Not set")].join(" · ");
         desc.textContent=typeof task.description==="string"?task.description:"";desc.hidden=!desc.textContent;
         if(!Array.from(select.options).some(o=>o.value===task.status)){const extra=option(task.status,task.status);extra.disabled=true;select.append(extra);}
         list.replaceChildren();
-        for(const j of (Array.isArray(task.journal)?task.journal:[])){
+        const notes=(Array.isArray(task.journal)?task.journal:[]).filter(j=>j&&Number.isFinite(Date.parse(j.saved_at))&&typeof j.note==="string"&&j.note);
+        notes.sort((a,b)=>Date.parse(b.saved_at)-Date.parse(a.saved_at)||(Number(b.id)||0)-(Number(a.id)||0));
+        for(const j of notes){
           const t=Date.parse(j.saved_at);
           if(!Number.isFinite(t)||typeof j.note!=="string"||!j.note)continue;
           const li=text("li");li.append(text("small",stamp.format(new Date(t))+" Sydney"),text("div",j.note));list.append(li);
         }
         if(!list.children.length)list.append(text("li","No work notes"));
-        if(!task.editable||row.project==="intake")msg.textContent="Read-only here. Move untriaged tasks in OpenProject to start editing them.";
+        if(row.project==="intake"&&task.note_editable===true)msg.textContent="You can post work notes here. Change status in OpenProject.";
+        else if(!task.editable||row.project==="intake")msg.textContent="Read-only here. Edit this task directly in OpenProject.";
       };
       const read=async()=>{
         const r=await this._ws("task",{project:row.project,task:row.id});
