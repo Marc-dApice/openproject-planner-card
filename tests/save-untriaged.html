@@ -1,0 +1,47 @@
+<!doctype html><meta charset="utf-8"><title>Planner save acceptance</title>
+<script src="../dist/openproject-planner.js"></script><p id="result">PENDING</p>
+<script>
+(async()=>{
+ const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+ const tick=()=>new Promise(r=>setTimeout(r,25));
+ const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Australia/Sydney",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+ async function setup(mode,options={}){
+  const row={id:41,project:"intake",subject:"Sandbox fixture",status:"New",priority:"Normal",due_date:today,lock:4,editable:options.editable!==false,note_editable:options.notes!==false};
+  const calls=[], journal=[];
+  const card=document.createElement("openproject-planner-card");card.setConfig({mode});card.hass={user:{id:"sandbox"},connection:{},async callWS(m){
+   if(m.type.endsWith("/tasks"))return {state:"ok",tasks:[{...row}]};
+   if(m.type.endsWith("/task"))return {state:"ok",task:{...row,journal:[...journal]}};
+   const c=JSON.parse(m.command);calls.push(c);
+   check(c.project==="intake"&&c.task===41&&c.lock===row.lock,"expected scoped task and lock");
+   if(options.reject===c.op)return {state:"conflict"};
+   if(c.op==="move"){row.status=c.status;row.lock+=options.intervening?2:1;}
+   if(c.op==="note"){journal.push({note:c.note,id:journal.length+1,saved_at:new Date().toISOString()});}
+   return {state:"saved",nonce:c.nonce,task:41,project:"intake"};
+  }};
+  document.body.append(card);await tick();
+  const root=card.shadowRoot, open=async()=>{root.querySelector(".tile").click();await tick();}, find=n=>[...root.querySelectorAll("button")].find(x=>x.textContent===n);
+  await open();
+  const set=(status,note)=>{const s=root.querySelector("select"),n=root.querySelector("textarea");s.value=status;s.dispatchEvent(new Event("change"));n.value=note;n.dispatchEvent(new Event("input"));};
+  return {card,root,open,find,set,row,calls,journal};
+ }
+ for(const mode of ["todo","kanban","timeline"]){
+  const x=await setup(mode);x.set("In progress","Both changes");
+  check(!x.find("Save").disabled,mode+" combined Save enabled");
+  x.find("Save").click();await tick();
+  check(x.calls.map(c=>c.op+":"+c.lock).join("|")==="move:4|note:5",mode+" status then note with fresh lock");
+  check(!x.root.querySelector("dialog")&&x.row.status==="In progress"&&x.journal[0]?.note==="Both changes",mode+" both saved and card closes");
+  x.card.remove();
+ }
+ let x=await setup("todo");x.set("In progress","Note only button");x.find("Post note").click();await tick();
+ check(x.calls.length===1&&x.calls[0].op==="note"&&x.row.status==="New"&&x.root.querySelector("select").value==="In progress","Post note must not apply draft status");x.card.remove();
+ x=await setup("todo",{editable:false});x.set("New","Draft note only");x.find("Save").click();await tick();
+ check(x.calls.length===1&&x.calls[0].op==="note"&&!x.root.querySelector("dialog"),"Save posts note-only draft");x.card.remove();
+ x=await setup("todo",{reject:"note"});x.set("In progress","Retain draft");x.find("Save").click();await tick();
+ check(x.row.status==="In progress"&&x.root.querySelector("dialog")&&x.root.querySelector("textarea").value==="Retain draft"&&x.root.querySelector(".message").textContent.includes("Status saved"),"partial failure visible and draft retained");x.card.remove();
+ x=await setup("todo",{intervening:true});x.set("In progress","Do not send");x.find("Save").click();await tick();
+ check(x.calls.length===1&&x.root.querySelector(".message").textContent.includes("not posted"),"intervening edit does not post");x.card.remove();
+ x=await setup("todo",{reject:"move"});x.set("In progress","Do not send");x.find("Save").click();await tick();
+ check(x.calls.length===1&&x.row.status==="New"&&x.root.querySelector("textarea").value==="Do not send","failed move does not post");x.card.remove();
+ document.getElementById("result").textContent="PASS: combined Save in all views, note-only Save, Post Note isolation and failed writes";
+})().catch(e=>document.getElementById("result").textContent="FAIL: "+e.message);
+</script>

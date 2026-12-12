@@ -124,10 +124,10 @@
       const lab=(id,title)=>{const el=text("label",title);el.htmlFor=id;return el;};
       let task, pending=false, uncertain=false;
       const refreshButtons=()=>{
-        const editable=task?.editable===true&&row.project!=="intake"&&!uncertain;
+        const editable=task?.editable===true&&!uncertain;
         const canNote=!uncertain&&(row.project==="intake"?task?.note_editable===true:task?.note_editable!==false&&editable);
-        select.disabled=!editable||pending; note.disabled=!canNote||pending; save.disabled=!editable||pending||!!note.value.trim()||select.value===task?.status;
-        post.disabled=!canNote||pending||!note.value.trim();
+        select.disabled=!editable||pending; note.disabled=!canNote||pending; save.disabled=pending||!(editable&&select.value!==task?.status||canNote&&!!note.value.trim());
+        post.disabled=!canNote||pending||!note.value.trim(); cancel.disabled=pending;
       };
       const show = detail =>{
         task=detail;meta.textContent=[this._labels[task.project],"Due "+date(task.due_date),"Priority: "+(task.priority||"Not set")].join(" · ");
@@ -142,35 +142,58 @@
           const li=text("li");li.append(text("small",stamp.format(new Date(t))+" Sydney"),text("div",j.note));list.append(li);
         }
         if(!list.children.length)list.append(text("li","No work notes"));
-        if(row.project==="intake"&&task.note_editable===true)msg.textContent="You can post work notes here. Change status in OpenProject.";
-        else if(!task.editable||row.project==="intake")msg.textContent="Read-only here. Edit this task directly in OpenProject.";
+        if(row.project==="intake"&&!task.editable&&task.note_editable===true)msg.textContent="You can post work notes here. Change status in OpenProject.";
+        else if(!task.editable)msg.textContent="Read-only here. Edit this task directly in OpenProject.";
       };
       const read=async()=>{
         const r=await this._ws("task",{project:row.project,task:row.id});
         if(r?.state!=="ok"||!isRow(r.task)||key(r.task)!==key(row)||!Number.isInteger(r.task.lock))throw Error("Task unavailable");
         return r.task;
       };
-      const submit=async op=>{
-        if((op==="move"?save:post).disabled||!task)return;
-        const draft=select.value, baseline=task.status, lock=task.lock, id=nonce();
-        const change={nonce:id,op,project:row.project,task:row.id,lock,[op==="move"?"status":"note"]:op==="move"?draft:note.value.trim()};
-        pending=true;msg.textContent="Waiting for OpenProject to confirm…";refreshButtons();
-        try{
+      const submit=async action=>{
+        if((action==="save"?save:post).disabled||!task)return;
+        const draft=select.value, baseline=task.status, draftNote=note.value.trim();
+        const willMove=action==="save"&&task.editable===true&&draft!==baseline;
+        let moved=false, posting=false, posted=false;
+        const send=async(op,value)=>{
+          const id=nonce(), change={nonce:id,op,project:row.project,task:row.id,lock:task.lock,[op==="move"?"status":"note"]:value};
           const result=await this._ws("command",{command:JSON.stringify(change)});
-          if(!live())return;
           if(result?.state!=="saved"||result.nonce!==id||result.task!==row.id||result.project!==row.project){
-            uncertain=true;msg.textContent=result?.state==="conflict"?"The task changed in OpenProject. Close and reopen to review it before trying again.":"No save confirmed. Check the task in OpenProject before trying again.";return;
+            throw Error(result?.state==="conflict"?"conflict":"unconfirmed");
           }
-          if(op==="move"){d.close();this._load();return;}
-          note.value="";msg.textContent="Work note posted.";
-          try{const fresh=await read();if(!live())return;show(fresh);select.value=draft===baseline?task.status:draft;}
-          catch{if(live()){uncertain=true;msg.textContent="Work note posted. Reopen the task to see its latest details before saving anything else.";}}
-        }catch{if(live()){uncertain=true;msg.textContent="No save confirmed. Check the task in OpenProject before trying again.";}}
-        finally{if(live()){pending=false;refreshButtons();}}
+        };
+        pending=true;msg.textContent="Waiting for OpenProject to confirm.";refreshButtons();
+        try{
+          if(willMove){
+            await send("move",draft); moved=true;
+            if(!live())return;
+          }
+          if(draftNote){
+            if(moved){
+              const fresh=await read(); if(!live())return;
+              if(fresh.status!==draft||fresh.lock!==task.lock+1)throw Error("after_move");
+              show(fresh);
+            }
+            posting=true; await send("note",draftNote); posted=true;
+            if(!live())return;
+            note.value="";
+          }
+          if(action==="save"){d.close();this._load();return;}
+          msg.textContent="Work note posted.";
+          const fresh=await read();if(!live())return;
+          show(fresh);select.value=draft===baseline?task.status:draft;msg.textContent="Work note posted.";
+        }catch(error){
+          if(!live())return;
+          uncertain=true;
+          if(posted)msg.textContent="Work note posted. Reopen the task to see its latest details.";
+          else if(moved)msg.textContent=!posting?"Status saved. The draft note was not posted. Reopen to review the task.":"Status saved. The note was not confirmed. Check Activity before posting again.";
+          else msg.textContent=error.message==="conflict"?"The task changed in OpenProject. Reopen it before trying again.":"No save confirmed. Check the task in OpenProject before trying again.";
+        }finally{if(live()){pending=false;refreshButtons();}}
       };
-      const post=button("Post note",()=>submit("note")), save=button("Save",()=>submit("move"),"primary"), cancel=button("Cancel",()=>{d.close();if(pending||uncertain)this._load();});
+      const post=button("Post note",()=>submit("note")), save=button("Save",()=>submit("save"),"primary"), cancel=button("Cancel",()=>{if(pending)return;d.close();if(uncertain)this._load();});
+      d.addEventListener("cancel",e=>{if(pending)e.preventDefault();});
       footer.append(save,cancel);
-      body.append(meta,desc,lab(select.id,"Status"),select,lab(note.id,"New work note"),note,post,text("small","Post your note before saving a status change."),msg,text("h3","Activity"),list,footer);
+      body.append(meta,desc,lab(select.id,"Status"),select,lab(note.id,"New work note"),note,post,text("small","Save applies the status and posts your draft note. Post note only posts the note."),msg,text("h3","Activity"),list,footer);
       f.append(body);note.oninput=select.onchange=refreshButtons;
       msg.textContent="Loading task…";refreshButtons();d.showModal();cancel.focus();
       try{const detail=await read();if(!live())return;msg.textContent="";show(detail);select.value=task.status;refreshButtons();}
