@@ -309,5 +309,5 @@
   }
   customElements.define(tag, Planner);
   window.customCards ??= [];
-  window.customCards.push({type:tag,name:"OpenProject Planner",version:"0.2.3-rc.1",description:"Authorized OpenProject task views and quick capture."});
+  window.customCards.push({type:tag,name:"OpenProject Planner",version:"0.2.3",description:"Authorized OpenProject task views and quick capture."});
 })();

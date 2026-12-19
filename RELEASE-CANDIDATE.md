@@ -1,10 +1,12 @@
-# v0.2.3 candidate (not for production)
-Updates the existing `custom:openproject-planner-card` in place. No dashboard, card type, or resource URL change is required.
+# OpenProject Planner v0.2.3 release checklist
 
-- Today separates New, In progress and Completed today; other open tasks remain separate.
-- A quick checkbox advances one status at a time. It waits for the companion to acknowledge the write.
-- With task labels enabled in the private companion: filter All by default, or Groceries, Appointments, Home, Work, School or Other. New tasks require at least one tag and can carry several.
-- An older companion still supports the existing untagged Quick Add contract. The new tag picker/filter stay hidden rather than pretending to save tags.
-- The completion lane shows confirmed closes through the Planner. It does not claim to include closes made directly in OpenProject or older closes without a confirmation. The date is calculated in Australia/Sydney.
+This upgrades the existing `custom:openproject-planner-card` in place. It does not create or replace a dashboard.
 
-Do not upgrade production from this branch. The coordinated private companion candidate must pass staging, including label persistence, scope checks, gateway compatibility, and a rollback rehearsal. This repository remains frontend-only.
+- Today groups New, In progress, and Completed today, with other open tasks separated below.
+- The card advances a task one status at a time and waits for the companion to confirm.
+- With the matching companion and enrolled labels, All is the default filter. Choose Groceries, Appointments, Home, Work, School or Other. New tasks need at least one label and can appear under more than one filter.
+- Completed today covers confirmed closes made through the Planner, not closes made directly in OpenProject.
+- The current companion can stay in place while upgrading the card. Task labels remain hidden until the matching companion enables them.
+- Back up the existing card, companion and settings. Upgrade the card first, then the companion with the six existing label IDs. For rollback, restore the previous companion/settings and verify Quick Add before reverting the card to v0.2.2.
+
+The offline Core 2026.12.2 Marketplace package test used fixture GitHub responses and the exact JavaScript bytes. Browser tests used simulated tasks. Do not use a release branch as a production upgrade before the provider and release checks have passed.
