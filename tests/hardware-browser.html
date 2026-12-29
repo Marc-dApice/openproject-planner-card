@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>Hardware tag browser acceptance</title>
+<script src="../dist/openproject-planner.js"></script><p id="result">PENDING</p>
+<script>
+(async()=>{
+ const expect=(v,m)=>{if(!v)throw Error(m)}, tick=()=>new Promise(r=>setTimeout(r,30));
+ const names=['All','Groceries','Appointments','Home','Work','School','Other'], rows=[],commands=[];
+ let hardware=false;
+ const card=document.createElement('openproject-planner-card');card.setConfig({mode:'todo'});
+ card.hass={user:{id:'fixture'},connection:{},callWS:async m=>{
+  if(m.type.endsWith('/tasks'))return {state:'ok',tasks:rows,task_tags:true,...(hardware?{task_tag_hardware:true}:{})};
+  const c=JSON.parse(m.command);commands.push(c);rows.push({id:123,subject:c.description,project:'intake',status:'New',priority:'Normal',due_date:'2099-01-01',tags:c.tags});return {state:'saved',nonce:c.nonce,task:123,project:'intake'};
+ }};
+ document.body.append(card);await tick();
+ const root=card.shadowRoot, button=label=>[...root.querySelectorAll('button')].find(x=>x.textContent===label);
+ const filter=()=>root.querySelector('#task-tag-filter'), options=()=>[...filter().options].map(o=>o.value);
+ expect(JSON.stringify(options())===JSON.stringify(names),'legacy exact seven filter options incl All');
+ button('New').click();await tick();expect(!root.querySelector('input[value="Hardware"]'),'Hardware absent legacy Quick Add');root.querySelector('dialog').close();await tick();
+ hardware=true;await card._load();await tick();expect(JSON.stringify(options())===JSON.stringify([...names,'Hardware']),'Hardware added only after capability');
+ button('New').click();await tick();
+ const desc=root.querySelector('#op-planner-intake');desc.value='Synthetic drill bit';desc.dispatchEvent(new Event('input'));button('Save').click();await tick();expect(!commands.length,'blank labels refused');
+ for(const tag of ['Groceries','Hardware']){const checkbox=root.querySelector('input[value="'+tag+'"]');expect(checkbox&&!checkbox.checked,'unselected '+tag);checkbox.click();}
+ button('Save').click();await tick();expect(commands.length===1&&JSON.stringify(commands[0].tags)===JSON.stringify(['Groceries','Hardware']),'exact multi-label payload');
+ for(const tag of ['Hardware','Groceries','Home','All']){const f=filter();f.value=tag;f.dispatchEvent(new Event('change'));expect(root.textContent.includes('Synthetic drill bit')===(tag!=='Home'),'filter '+tag);}
+ hardware=false;await card._load();expect(!options().includes('Hardware'),'Hardware hidden again after capability removal');card.remove();
+ document.getElementById('result').textContent='PASS: actual Chromium DOM / legacy and seven-label Quick Add, required labels, multi-label filter and rollback';
+})().catch(e=>document.getElementById('result').textContent='FAIL: '+e.message);
+</script>
