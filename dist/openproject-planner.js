@@ -4,7 +4,7 @@
   const tag = "openproject-planner-card", namespace = "openproject_planner";
   if (customElements.get(tag)) return;
   const labels = { bau: "Day-to-day", ede: "Build project", intake: "Untriaged" };
-  const tagChoices=["All",...["Groceries","Appointments","Home","Work","School","Other"]];
+  const legacyTagChoices=["All",...["Groceries","Appointments","Home","Work","School","Other"]];
   const states = ["New", "In progress", "Closed"];
   const iso = x => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : "";
   const date = x => iso(x) ? x.split("-").reverse().join("/") : "Not set";
@@ -24,7 +24,7 @@
   const css = "ha-card{padding:16px}h2,h3,p{margin:0 0 12px}.hint,small{color:var(--secondary-text-color)}.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.list,.lane{display:grid;gap:8px}.lanes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px}.tile,button,textarea,select{color:var(--primary-text-color);font:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:10px}.tile,button,select{min-height:44px;padding:8px 12px}.tile{text-align:left;display:flex;flex-direction:column;gap:4px}.tile strong{overflow-wrap:anywhere}.primary{background:var(--primary-color);color:var(--text-primary-color);font-weight:600}button:disabled{opacity:.55}button:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}dialog{box-sizing:border-box;background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);padding:0;border-radius:12px;width:min(100%,640px);max-height:92dvh;overflow:auto}dialog::backdrop{background:#0009}form{padding:18px}.fields{display:grid;gap:10px}.footer{display:flex;gap:8px;position:sticky;bottom:0;background:var(--card-background-color);padding:12px 0;flex-wrap:wrap}textarea{box-sizing:border-box;padding:10px;width:100%;min-height:80px;resize:vertical}label{font-weight:600}.notes li{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere}.body{white-space:pre-wrap;overflow-wrap:anywhere}.message{min-height:1.4em}@media(max-width:600px){dialog{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border-radius:0;margin:0}form{min-height:100%;box-sizing:border-box}.footer{padding-bottom:calc(12px + env(safe-area-inset-bottom))}}";
   const shoppingCss=".tag-pick{min-width:0;border:1px solid var(--divider-color);border-radius:10px;padding:8px;margin:0}.tag-pick legend{font-weight:700}.tag-options{display:flex;flex-wrap:wrap;gap:6px}.tag-chip{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;min-height:44px;border:1px solid var(--divider-color);border-radius:10px;padding:5px 9px;cursor:pointer}.tag-chip input{width:18px;height:18px;accent-color:var(--primary-color)}.tag-pick[aria-invalid=true]{border-color:var(--error-color,#b3261e)}.tag-pick[aria-invalid=true] legend,.tag-error{color:var(--error-color,#b3261e);font-weight:700}.tag-error{margin:6px 0 0}.tag-error[hidden]{display:none}.tag-filter{display:flex;align-items:center;gap:10px;margin:4px 0 14px}.tag-filter select{flex:1;max-width:240px}.task-area{display:grid;gap:12px;border:1px solid var(--divider-color);border-radius:16px;padding:12px;min-width:0}.task-area>h3{margin:0}.task-area.other-area{margin-top:20px;border-top:3px solid var(--divider-color);padding-top:14px}.today-group:nth-of-type(2){--group-color:var(--warning-color,#d08a00)}.today-group:nth-of-type(3){--group-color:var(--success-color,#388e3c)}.tag-caption{font-weight:600}.task-shell{position:relative;min-width:0}.task-shell .tile{width:100%;box-sizing:border-box;padding-right:56px}.task-shell .shopping-status{align-self:flex-end;font-size:clamp(18px,5vw,23px);line-height:1.2;font-weight:750;color:var(--primary-text-color);text-align:right;overflow-wrap:anywhere;margin:4px -44px 0 0}.advance{position:absolute;inset:2px 2px auto auto;display:grid;place-items:center;width:46px;height:46px;padding:0;cursor:pointer}.advance input{width:23px;height:23px;accent-color:var(--primary-color);cursor:inherit}.advance:focus-within{outline:2px solid var(--primary-color);outline-offset:1px}.today-group{display:grid;gap:8px;border:1px solid var(--divider-color);border-radius:12px;padding:12px;margin:0;min-width:0;border-inline-start:4px solid var(--group-color,var(--primary-color));background:var(--secondary-background-color,var(--card-background-color))}.today-group h3{margin:0}.today-group .hint{margin-bottom:0}";
   class Planner extends HTMLElement {
-    constructor(){ super(); this.attachShadow({mode:"open"}); this._token=0; this._rows=[]; this._tag="All"; this._supportsTaskTags=false; this._advancing=new Set();this._recentClosed=new Map(); this._msg="Connecting to OpenProject…"; }
+    constructor(){ super(); this.attachShadow({mode:"open"}); this._token=0; this._rows=[]; this._tag="All"; this._supportsTaskTags=false;this._tagChoices=legacyTagChoices; this._advancing=new Set();this._recentClosed=new Map(); this._msg="Connecting to OpenProject…"; }
     static getStubConfig(){return {mode:"todo"};}
     getCardSize(){return 5;}
     setConfig(config){
@@ -46,7 +46,7 @@
     }
     _stop(){if(this._timer){clearInterval(this._timer);this._timer=null;}}
     _clear(){
-      this._token++;this._supportsTaskTags=false;this._tag="All";this._advancing.clear();this._recentClosed.clear();this._quickMessage="";this._request=null;this._rows=[];this._seen=null;this._msg="Connecting to OpenProject…";
+      this._token++;this._supportsTaskTags=false;this._tagChoices=legacyTagChoices;this._tag="All";this._advancing.clear();this._recentClosed.clear();this._quickMessage="";this._request=null;this._rows=[];this._seen=null;this._msg="Connecting to OpenProject…";
       this._dialog?.remove();this._dialog=null;this._render();
     }
     async _ws(action, detail={}){
@@ -63,7 +63,7 @@
         const r=await this._ws("tasks");
         if(token!==this._token||!this.isConnected)return;
         if(r?.state!=="ok"||!Array.isArray(r.tasks))throw Error("Unavailable");
-        this._supportsTaskTags=r.task_tags===true; if(!this._supportsTaskTags)this._tag="All";
+        this._supportsTaskTags=r.task_tags===true; this._tagChoices=this._supportsTaskTags&&r.task_tag_hardware===true?[...legacyTagChoices,"Hardware"]:legacyTagChoices; if(!this._supportsTaskTags||!this._tagChoices.includes(this._tag))this._tag="All";
         this._rows=r.tasks.filter(isRow);this._seen=new Date();this._msg="";
       } catch {
         if(token!==this._token||!this.isConnected)return;
@@ -76,7 +76,7 @@
       const shopping=this._mode==="todo";
       el.append(text("strong",row.subject),text("small",[this._labels[row.project],row.priority,shopping?null:row.status].filter(Boolean).join(" · ")),text("small",this._mode==="timeline"&&iso(row.start_date)?"Start "+date(row.start_date)+" · Due "+date(row.due_date):"Due "+date(row.due_date)));
       if(!shopping)return el;
-      const shownTags=Array.isArray(row.tags)?row.tags.filter(x=>tagChoices.slice(1).includes(x)):[];
+      const shownTags=Array.isArray(row.tags)?row.tags.filter(x=>this._tagChoices.slice(1).includes(x)):[];
       if(shownTags.length)el.append(text("small",shownTags.join(" / "),"tag-caption"));
       el.append(text("span",displayStatus(row.status),"shopping-status"));
       const shell=text("div",null,"task-shell");shell.append(el);
@@ -122,7 +122,7 @@
       if(this._mode==="todo"&&this._seen){
         const feedback=text("p",this._quickMessage||"","hint");feedback.setAttribute("role","status");card.append(feedback);
         const wrap=text("div",null,"tag-filter"), label=text("label","Task tag"), picker=text("select");
-        picker.id="task-tag-filter";label.htmlFor=picker.id;for(const name of tagChoices)picker.append(option(name));picker.value=this._tag;
+        picker.id="task-tag-filter";label.htmlFor=picker.id;for(const name of this._tagChoices)picker.append(option(name));picker.value=this._tag;
         picker.onchange=()=>{this._tag=picker.value;this._render();this.shadowRoot.querySelector("#task-tag-filter")?.focus();}; wrap.append(label,picker);if(this._supportsTaskTags)card.append(wrap);
       }
       const msg=text("p",this._msg,"hint");msg.setAttribute("role","status");if(this._msg)card.append(msg);
@@ -274,7 +274,7 @@
       const n=text("textarea"),l=text("label","Description"),footer=text("div",null,"footer");
       const tags=text("fieldset",null,"tag-pick"), legend=text("legend","Task tags (required)"), choices=text("div",null,"tag-options"), tagError=text("p","Choose at least one tag.","tag-error");
       tagError.id="op-planner-tag-error";tagError.hidden=true;tagError.setAttribute("role","alert");tags.setAttribute("aria-describedby",tagError.id);
-      const boxes=tagChoices.slice(1).map(name=>{
+      const boxes=this._tagChoices.slice(1).map(name=>{
         const chip=text("label",null,"tag-chip"), box=text("input");
         box.type="checkbox";box.value=name;chip.append(box,text("span",name));choices.append(chip);return box;
       });
